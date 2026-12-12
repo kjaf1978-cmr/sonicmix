@@ -26,7 +26,7 @@ Requires Android 9 or newer. Tested target: Android 14/15/16 (Samsung One UI).
 ## Limits
 
 * **Dolby Atmos / DTS:** these are licensed decoders that no third-party app may include. SonicMix's film presets *emulate* surround, height and width with Android's virtualizer, EQ and room effects. Real Dolby Atmos on Samsung is under *Settings › Sounds and vibration › Sound quality and effects › Dolby Atmos*, and it works together with SonicMix. Dolby Digital (AC-3/E-AC-3) soundtracks play if the phone has the decoder (Samsung phones do); DTS soundtracks inside videos cannot be decoded.
-* **Global mode** depends on the phone. Method "All audio" processes the phone's output mix. If the phone refuses it, the status text says so and SonicMix switches to "Music apps only", which processes every app that announces its audio (Spotify, YouTube Music, Samsung Music, VLC, Deezer and others). Phone calls are never processed (Android does not allow it without root).
+* **Global mode** depends on the phone. The recommended method, "Music & video apps", processes every app that announces its audio (Spotify, YouTube Music, Samsung Music, VLC, Deezer and most players). The "Output mix" method is experimental: many phones, Samsung included, accept it but do not apply it to music and video. Phone calls are never processed (Android does not allow it without root). The Effects tab shows an **Effect check** listing which engine runs on each player and whether the phone really applied the values.
 * **Not supported:** WMA/WMV (Microsoft codecs) and MIDI. Some old AVI files use codecs (DivX 3, MS-MPEG4) that the phone cannot decode; the sound usually still plays.
 * The room effect (reverb) applies to SonicMix's own player and the DJ decks, not to other apps.
 

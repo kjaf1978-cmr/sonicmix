@@ -48,7 +48,14 @@ final class PlaybackHub {
         AudioManager am = (AudioManager) c.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
         int session = am.generateAudioSessionId();
         p.setAudioSessionId(session);
-        AudioEngine.get(c).attachOwn(session, label, p);
+        AudioEngine eng = AudioEngine.get(c);
+        eng.attachOwn(session, label, p);
+        p.addListener(new androidx.media3.common.Player.Listener() {
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                if (isPlaying) eng.onOwnPlaybackStarted(session);
+            }
+        });
     }
 
     private static ExoPlayer build(Context c, boolean handleFocus) {

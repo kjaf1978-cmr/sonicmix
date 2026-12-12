@@ -60,11 +60,11 @@ final class AudioEngine {
     }
 
     int globalMethod() {
-        return prefs.getInt("globalMethod", METHOD_ALL_AUDIO);
+        return prefs.getInt("globalMethod2", METHOD_APP_SESSIONS);
     }
 
     void setGlobalMethod(int m) {
-        prefs.edit().putInt("globalMethod", m).apply();
+        prefs.edit().putInt("globalMethod2", m).apply();
         if (globalOn) {
             setGlobal(false);
             setGlobal(true);
@@ -83,7 +83,7 @@ final class AudioEngine {
     // ------------------------------------------------------------------ own players
     void attachOwn(int session, String label, ExoPlayer player) {
         if (session <= 0 || own.containsKey(session)) return;
-        EffectChain c = new EffectChain(session, 0);
+        EffectChain c = new EffectChain(session, EffectChain.PRIORITY);
         own.put(session, c);
         ownLabel.put(session, label);
         if (player != null && !auxPlayers.contains(player)) auxPlayers.add(player);
@@ -93,7 +93,26 @@ final class AudioEngine {
     void setOffset(int session, float[] off) {
         offsets.put(session, off == null ? null : off.clone());
         EffectChain c = own.get(session);
-        if (c != null) c.apply(cur, offsets.get(session), globalCoversAll());
+        if (c != null) c.apply(cur, offsets.get(session), false);
+    }
+
+    private final java.util.HashSet<Integer> live = new java.util.HashSet<>();
+
+    /**
+     * Called when one of our players really starts sound output. Effects created before the audio
+     * output existed can end up on the wrong output on some phones (e.g. Samsung deep-buffer),
+     * so the chain is rebuilt once now that the session is in use.
+     */
+    void onOwnPlaybackStarted(int session) {
+        if (!own.containsKey(session) || live.contains(session)) return;
+        live.add(session);
+        EffectChain old = own.get(session);
+        if (old != null) old.release();
+        EffectChain c = new EffectChain(session, EffectChain.PRIORITY);
+        own.put(session, c);
+        c.apply(cur, offsets.get(session), false);
+        applyReverb();
+        notifyListeners();
     }
 
     // ------------------------------------------------------------------ global mode
@@ -163,9 +182,9 @@ final class AudioEngine {
     }
 
     private void applyAll(boolean persist) {
-        boolean covered = globalCoversAll();
+        // own players are always processed directly: the phone-wide hook is not applied to media on every phone
         for (Map.Entry<Integer, EffectChain> e : own.entrySet()) {
-            e.getValue().apply(cur, offsets.get(e.getKey()), covered);
+            e.getValue().apply(cur, offsets.get(e.getKey()), false);
         }
         if (globalChain != null) globalChain.apply(cur, null, false);
         for (EffectChain c : ext.values()) if (c != null) c.apply(cur, null, false);
@@ -225,7 +244,7 @@ final class AudioEngine {
         if (!globalOn) {
             b.append("Global mode is OFF: effects apply to SonicMix playback (player and DJ decks).");
         } else if (globalChain != null) {
-            b.append("✓ Global mode ON: attached to the phone's output mix, so all sounds (other apps, videos, games) should be processed.");
+            b.append("Global mode ON (experimental output-mix method). The phone accepted the hook, but many phones (Samsung included) do not apply it to music and video. If other apps sound unchanged, choose \"Music & video apps\".");
         } else {
             if (globalMethod() == METHOD_ALL_AUDIO) {
                 b.append("✗ This phone refused the output-mix effect");
@@ -246,11 +265,15 @@ final class AudioEngine {
                 }
             }
         }
-        for (EffectChain c : own.values()) {
-            if (!c.ok()) {
-                b.append("\n⚠ ").append(c.error);
-                break;
-            }
+        b.append("\n\nEffect check (what the phone really applies):");
+        for (Map.Entry<Integer, EffectChain> e : own.entrySet()) {
+            b.append("\n• ").append(ownLabel.get(e.getKey()))
+                    .append(live.contains(e.getKey()) ? "" : " (not played yet)")
+                    .append(": ").append(e.getValue().describe());
+        }
+        if (globalChain != null) b.append("\n• Phone output mix: ").append(globalChain.describe());
+        for (Map.Entry<Integer, EffectChain> e : ext.entrySet()) {
+            if (e.getValue() != null) b.append("\n• ").append(extLabel.get(e.getKey())).append(": ").append(e.getValue().describe());
         }
         if (reverbError != null) b.append("\n⚠ ").append(reverbError);
         return b.toString();

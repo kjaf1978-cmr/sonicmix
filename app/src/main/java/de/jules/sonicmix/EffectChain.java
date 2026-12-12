@@ -1,12 +1,18 @@
 package de.jules.sonicmix;
 
 import android.media.audiofx.DynamicsProcessing;
+import android.media.audiofx.Equalizer;
+import android.media.audiofx.LoudnessEnhancer;
 import android.media.audiofx.Virtualizer;
 
+import java.util.Locale;
+
 /**
- * The effects attached to one Android audio session:
- * DynamicsProcessing (16-band EQ, per-channel gain for balance + amplifier, limiter/compressor)
- * and a Virtualizer (surround / spatial).
+ * The effects attached to one Android audio session.
+ * Main engine: DynamicsProcessing (16-band EQ, per-channel gain for balance + amplifier, limiter/compressor).
+ * Fallback when the phone refuses it or gives us no control: classic Equalizer (interpolated from the
+ * 16-band curve) + LoudnessEnhancer for the amplifier.
+ * Plus a Virtualizer (surround / spatial).
  */
 final class EffectChain {
     /** Band centre frequencies (Hz) shown in the UI. */
@@ -17,6 +23,7 @@ final class EffectChain {
     static final float[] BASS_SHAPE = {1f, 1f, 1f, 0.85f, 0.6f, 0.35f, 0.15f, 0.05f, 0, 0, 0, 0, 0, 0, 0, 0};
     static final float BASS_MAX_DB = 12f;
     static final float AMP_MAX_DB = 12f;
+    static final int PRIORITY = 1000;
 
     static {
         for (int i = 0; i < CENTER.length - 1; i++) CUTOFF[i] = (float) Math.sqrt(CENTER[i] * CENTER[i + 1]);
@@ -25,16 +32,39 @@ final class EffectChain {
 
     final int session;
     DynamicsProcessing dp;
+    Equalizer legacyEq;
+    LoudnessEnhancer loud;
     Virtualizer virt;
     String error = "";
+    private float[] lastGains = new float[FxSettings.BANDS];
+    private boolean lastActive;
 
     EffectChain(int session, int priority) {
         this.session = session;
         try {
             dp = new DynamicsProcessing(priority, session, buildConfig());
+            if (!dp.hasControl()) {
+                error = "16-band engine: another app has control";
+                dp.release();
+                dp = null;
+            }
         } catch (Throwable t) {
             dp = null;
-            error = "EQ engine: " + t.getClass().getSimpleName() + (t.getMessage() != null ? " " + t.getMessage() : "");
+            error = "16-band engine refused: " + t.getClass().getSimpleName()
+                    + (t.getMessage() != null ? " " + t.getMessage() : "");
+        }
+        if (dp == null) {
+            try {
+                legacyEq = new Equalizer(priority, session);
+            } catch (Throwable t) {
+                legacyEq = null;
+                error += " · classic EQ refused: " + t.getClass().getSimpleName();
+            }
+            try {
+                loud = new LoudnessEnhancer(session);
+            } catch (Throwable t) {
+                loud = null;
+            }
         }
         try {
             virt = new Virtualizer(priority, session);
@@ -44,7 +74,7 @@ final class EffectChain {
     }
 
     boolean ok() {
-        return dp != null;
+        return dp != null || legacyEq != null;
     }
 
     private static DynamicsProcessing.Config buildConfig() {
@@ -76,27 +106,45 @@ final class EffectChain {
         return (float) (20.0 * Math.log10(linear));
     }
 
+    /** Value of the 16-band curve at any frequency (log-frequency interpolation). */
+    private static float curveAt(float[] g, float hz) {
+        if (hz <= CENTER[0]) return g[0];
+        for (int i = 0; i < CENTER.length - 1; i++) {
+            if (hz <= CENTER[i + 1]) {
+                double t = Math.log(hz / CENTER[i]) / Math.log(CENTER[i + 1] / CENTER[i]);
+                return (float) (g[i] + (g[i + 1] - g[i]) * t);
+            }
+        }
+        return g[g.length - 1];
+    }
+
     /**
-     * @param s        master settings
-     * @param offset   extra per-band dB for this session only (DJ deck EQ), may be null
-     * @param neutral  true = apply no master processing here (already done globally)
+     * @param s       master settings
+     * @param offset  extra per-band dB for this session only (DJ deck EQ), may be null
+     * @param neutral true = no master processing here
      */
     void apply(FxSettings s, float[] offset, boolean neutral) {
         boolean bypass = neutral || !s.enabled;
+        float[] g = new float[FxSettings.BANDS];
+        boolean anyOffset = false;
+        for (int i = 0; i < FxSettings.BANDS; i++) {
+            float v = 0f;
+            if (!bypass) v = s.eq[i] + s.bass / 100f * BASS_MAX_DB * BASS_SHAPE[i];
+            if (offset != null) {
+                v += offset[i];
+                if (offset[i] != 0f) anyOffset = true;
+            }
+            g[i] = Math.max(-40f, Math.min(30f, v));
+        }
+        lastGains = g;
+        float amp = bypass ? 0f : s.amp / 100f * AMP_MAX_DB;
+        lastActive = !bypass || anyOffset;
+
         if (dp != null) {
             try {
-                boolean anyOffset = false;
                 for (int i = 0; i < FxSettings.BANDS; i++) {
-                    float g = 0f;
-                    if (!bypass) g = s.eq[i] + s.bass / 100f * BASS_MAX_DB * BASS_SHAPE[i];
-                    if (offset != null) {
-                        g += offset[i];
-                        if (offset[i] != 0f) anyOffset = true;
-                    }
-                    g = Math.max(-40f, Math.min(30f, g));
-                    dp.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, CUTOFF[i], g));
+                    dp.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, CUTOFF[i], g[i]));
                 }
-                float amp = bypass ? 0f : s.amp / 100f * AMP_MAX_DB;
                 float left = 0f, right = 0f;
                 if (!bypass) {
                     if (s.balance > 0) left = toDb(1f - s.balance / 100f);
@@ -105,9 +153,30 @@ final class EffectChain {
                 dp.setInputGainbyChannel(0, amp + left);
                 dp.setInputGainbyChannel(1, amp + right);
                 dp.setLimiterAllChannelsTo(limiter(bypass ? 0 : s.compress));
-                dp.setEnabled(!bypass || anyOffset);
+                dp.setEnabled(lastActive);
             } catch (Throwable t) {
-                error = "EQ update: " + t.getClass().getSimpleName();
+                error = "16-band update failed: " + t.getClass().getSimpleName();
+            }
+        } else if (legacyEq != null) {
+            try {
+                short n = legacyEq.getNumberOfBands();
+                short[] range = legacyEq.getBandLevelRange();
+                for (short b = 0; b < n; b++) {
+                    float hz = legacyEq.getCenterFreq(b) / 1000f;   // milliHertz -> Hz
+                    int mb = Math.round(curveAt(g, hz) * 100f);      // dB -> millibel
+                    mb = Math.max(range[0], Math.min(range[1], mb));
+                    legacyEq.setBandLevel(b, (short) mb);
+                }
+                legacyEq.setEnabled(lastActive);
+            } catch (Throwable t) {
+                error = "classic EQ update failed: " + t.getClass().getSimpleName();
+            }
+            if (loud != null) {
+                try {
+                    loud.setTargetGain(Math.round(amp * 100f));
+                    loud.setEnabled(amp > 0f);
+                } catch (Throwable ignored) {
+                }
             }
         }
         if (virt != null) {
@@ -131,9 +200,59 @@ final class EffectChain {
         }
     }
 
+    /** One line saying which engine runs and whether the phone really accepted the values. */
+    String describe() {
+        StringBuilder b = new StringBuilder();
+        if (dp != null) {
+            b.append("16-band engine");
+            try {
+                b.append(dp.hasControl() ? " ✓ control" : " ✗ no control");
+                b.append(dp.getEnabled() ? ", ON" : ", off");
+                // read back the 1 kHz band to prove the phone holds our value
+                float rb = dp.getPreEqBandByChannelIndex(0, 8).getGain();
+                b.append(String.format(Locale.US, ", 1 kHz = %+.1f dB (set %+.1f)", rb, lastGains[8]));
+            } catch (Throwable t) {
+                b.append(" (read-back failed: ").append(t.getClass().getSimpleName()).append(")");
+            }
+        } else if (legacyEq != null) {
+            b.append("classic ").append(bandsOf(legacyEq)).append("-band EQ (fallback)");
+            try {
+                b.append(legacyEq.hasControl() ? " ✓ control" : " ✗ no control");
+                b.append(legacyEq.getEnabled() ? ", ON" : ", off");
+            } catch (Throwable ignored) {
+            }
+        } else {
+            b.append("✗ no EQ engine");
+        }
+        if (virt != null) {
+            try {
+                b.append(virt.getEnabled() ? " · surround ON" : " · surround off");
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!error.isEmpty()) b.append(" · ").append(error);
+        return b.toString();
+    }
+
+    private static int bandsOf(Equalizer e) {
+        try {
+            return e.getNumberOfBands();
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     void release() {
         try {
             if (dp != null) dp.release();
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (legacyEq != null) legacyEq.release();
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (loud != null) loud.release();
         } catch (Throwable ignored) {
         }
         try {
@@ -141,6 +260,8 @@ final class EffectChain {
         } catch (Throwable ignored) {
         }
         dp = null;
+        legacyEq = null;
+        loud = null;
         virt = null;
     }
 }

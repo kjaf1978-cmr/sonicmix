@@ -725,8 +725,8 @@ public class MainActivity extends Activity {
         });
         g.addView(globalSw);
         g.addView(Ui.text(this, "Method", 12, Ui.MUTED));
-        methodSp = spinner(new String[]{"All audio (phone output mix) – recommended",
-                "Music apps only (per-app audio sessions)"}, pos -> {
+        methodSp = spinner(new String[]{"Output mix (experimental, often ignored by Samsung)",
+                "Music & video apps (per-app sessions) – recommended"}, pos -> {
             if (pos != eng.globalMethod()) eng.setGlobalMethod(pos);
         });
         g.addView(methodSp, Ui.matchWrap());
