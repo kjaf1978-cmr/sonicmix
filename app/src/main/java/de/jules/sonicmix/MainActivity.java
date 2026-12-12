@@ -106,11 +106,13 @@ public class MainActivity extends Activity {
     private Runnable fadeRun;
 
     private final Runnable engListener = this::refreshFx;
+    private int ticks;
     private final Runnable ticker = new Runnable() {
         @Override
         public void run() {
             updateProgress();
             for (Deck d : decks) if (d != null) d.tick();
+            if (currentTab == 2 && globalStatus != null && (++ticks % 4) == 0) globalStatus.setText(eng.status());
             h.postDelayed(this, 300);
         }
     };

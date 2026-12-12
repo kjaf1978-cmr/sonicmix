@@ -44,6 +44,7 @@ final class AudioEngine {
     private final LinkedHashMap<Integer, EffectChain> ext = new LinkedHashMap<>();
     private final LinkedHashMap<Integer, String> extLabel = new LinkedHashMap<>();
     private final List<ExoPlayer> auxPlayers = new ArrayList<>();
+    private final HashMap<Integer, DspProcessor> dsps = new HashMap<>();
     private final List<Runnable> listeners = new ArrayList<>();
 
     private EffectChain globalChain;
@@ -57,6 +58,7 @@ final class AudioEngine {
         prefs = app.getSharedPreferences("sonicmix", Context.MODE_PRIVATE);
         FxSettings s = FxSettings.parse(prefs.getString("cur", null));
         cur = s != null ? s : new FxSettings();
+        DspProcessor.setMaster(cur);
     }
 
     int globalMethod() {
@@ -81,9 +83,10 @@ final class AudioEngine {
     }
 
     // ------------------------------------------------------------------ own players
-    void attachOwn(int session, String label, ExoPlayer player) {
+    void attachOwn(int session, String label, ExoPlayer player, DspProcessor dsp) {
         if (session <= 0 || own.containsKey(session)) return;
-        EffectChain c = new EffectChain(session, EffectChain.PRIORITY);
+        if (dsp != null) dsps.put(session, dsp);
+        EffectChain c = new EffectChain(session, EffectChain.PRIORITY, true);
         own.put(session, c);
         ownLabel.put(session, label);
         if (player != null && !auxPlayers.contains(player)) auxPlayers.add(player);
@@ -92,6 +95,8 @@ final class AudioEngine {
 
     void setOffset(int session, float[] off) {
         offsets.put(session, off == null ? null : off.clone());
+        DspProcessor d = dsps.get(session);
+        if (d != null) d.setOffset(off);
         EffectChain c = own.get(session);
         if (c != null) c.apply(cur, offsets.get(session), false);
     }
@@ -108,7 +113,7 @@ final class AudioEngine {
         live.add(session);
         EffectChain old = own.get(session);
         if (old != null) old.release();
-        EffectChain c = new EffectChain(session, EffectChain.PRIORITY);
+        EffectChain c = new EffectChain(session, EffectChain.PRIORITY, true);
         own.put(session, c);
         c.apply(cur, offsets.get(session), false);
         applyReverb();
@@ -182,6 +187,7 @@ final class AudioEngine {
     }
 
     private void applyAll(boolean persist) {
+        DspProcessor.setMaster(cur);
         // own players are always processed directly: the phone-wide hook is not applied to media on every phone
         for (Map.Entry<Integer, EffectChain> e : own.entrySet()) {
             e.getValue().apply(cur, offsets.get(e.getKey()), false);
@@ -265,11 +271,12 @@ final class AudioEngine {
                 }
             }
         }
-        b.append("\n\nEffect check (what the phone really applies):");
+        b.append("\n\nEffect check (updates live while playing):");
         for (Map.Entry<Integer, EffectChain> e : own.entrySet()) {
-            b.append("\n• ").append(ownLabel.get(e.getKey()))
-                    .append(live.contains(e.getKey()) ? "" : " (not played yet)")
-                    .append(": ").append(e.getValue().describe());
+            DspProcessor d = dsps.get(e.getKey());
+            b.append("\n• ").append(ownLabel.get(e.getKey())).append(": ")
+                    .append(d != null ? d.describe() : "no DSP")
+                    .append(" · ").append(e.getValue().describe());
         }
         if (globalChain != null) b.append("\n• Phone output mix: ").append(globalChain.describe());
         for (Map.Entry<Integer, EffectChain> e : ext.entrySet()) {

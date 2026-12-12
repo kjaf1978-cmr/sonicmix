@@ -39,8 +39,25 @@ final class EffectChain {
     private float[] lastGains = new float[FxSettings.BANDS];
     private boolean lastActive;
 
+    final boolean surroundOnly;
+
     EffectChain(int session, int priority) {
+        this(session, priority, false);
+    }
+
+    /** @param surroundOnly true for SonicMix's own players: EQ/bass/balance/amp run in DspProcessor */
+    EffectChain(int session, int priority, boolean surroundOnly) {
         this.session = session;
+        this.surroundOnly = surroundOnly;
+        if (!surroundOnly) initEq(priority);
+        try {
+            virt = new Virtualizer(priority, session);
+        } catch (Throwable t) {
+            virt = null;
+        }
+    }
+
+    private void initEq(int priority) {
         try {
             dp = new DynamicsProcessing(priority, session, buildConfig());
             if (!dp.hasControl()) {
@@ -66,15 +83,10 @@ final class EffectChain {
                 loud = null;
             }
         }
-        try {
-            virt = new Virtualizer(priority, session);
-        } catch (Throwable t) {
-            virt = null;
-        }
     }
 
     boolean ok() {
-        return dp != null || legacyEq != null;
+        return surroundOnly || dp != null || legacyEq != null;
     }
 
     private static DynamicsProcessing.Config buildConfig() {
@@ -221,6 +233,9 @@ final class EffectChain {
                 b.append(legacyEq.getEnabled() ? ", ON" : ", off");
             } catch (Throwable ignored) {
             }
+        } else if (surroundOnly) {
+            b.append("surround effect");
+            if (virt == null) b.append(" not supported by this phone");
         } else {
             b.append("✗ no EQ engine");
         }
