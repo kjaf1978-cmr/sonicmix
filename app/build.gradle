@@ -1,0 +1,49 @@
+plugins { id 'com.android.application' }
+
+def ksFile = System.getenv("SONICMIX_KEYSTORE")
+
+android {
+    namespace 'de.jules.sonicmix'
+    compileSdk 34
+    defaultConfig {
+        applicationId "de.jules.sonicmix"
+        minSdk 28
+        targetSdk 34
+        versionCode (System.getenv("VERSION_CODE") ? System.getenv("VERSION_CODE").toInteger() : 1)
+        versionName "1.0.0"
+    }
+    signingConfigs {
+        release {
+            if (ksFile) {
+                storeFile file(ksFile)
+                storePassword System.getenv("SONICMIX_KS_PASS")
+                keyAlias "sonicmix"
+                keyPassword System.getenv("SONICMIX_KS_PASS")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig ksFile ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    def media3 = '1.4.1'
+    implementation "androidx.media3:media3-exoplayer:$media3"
+    implementation "androidx.media3:media3-exoplayer-hls:$media3"
+    implementation "androidx.media3:media3-ui:$media3"
+    implementation "androidx.media3:media3-session:$media3"
+    implementation 'androidx.core:core:1.13.1'
+}
